@@ -83,8 +83,23 @@ def iso_timestamp(entry):
     return None
 
 
+def all_tags(entry):
+    return [t.get("term", "") for t in entry.get("tags", []) if t.get("term")]
+
+
+def image_of(entry):
+    media = entry.get("media_content") or []
+    if media and media[0].get("url", "").startswith("http"):
+        return media[0]["url"]
+    for enc in entry.get("enclosures", []) or []:
+        if str(enc.get("type", "")).startswith("image") and enc.get("href"):
+            return enc["href"]
+    return None
+
+
 def build_embed(entry):
     cat = category_of(entry)
+    tags = all_tags(entry)
     title = (entry.get("title") or "Untitled")[:256]
     link = entry.get("link") or ""
     summary = (entry.get("summary") or "").strip()
@@ -93,17 +108,31 @@ def build_embed(entry):
 
     # Only include fields that have real values (Discord rejects some blanks)
     embed = {
+        "author": {"name": "OtakuDown", "url": "https://otakudown.com/"},
         "title": title,
         "color": CATEGORY_COLORS.get(cat, 0x95A5A6),
-        "footer": {"text": ("OtakuDown \u00b7 " + cat) if cat else "OtakuDown"},
+        "footer": {"text": "OtakuDown \u00b7 " + ", ".join(tags) if tags else "OtakuDown"},
     }
     if link.startswith("http"):
         embed["url"] = link
     if summary:
         embed["description"] = summary
+
+    # Discord renders <t:UNIX:F> in the viewer's own timezone and
+    # <t:UNIX:R> as "4 days ago", so the date looks native to each reader.
     ts = iso_timestamp(entry)
     if ts:
+        unix = int(datetime.fromisoformat(ts).timestamp())
+        embed["fields"] = [{
+            "name": "Published",
+            "value": f"<t:{unix}:F> (<t:{unix}:R>)",
+            "inline": False,
+        }]
         embed["timestamp"] = ts
+
+    img = image_of(entry)
+    if img:
+        embed["image"] = {"url": img}
     return embed
 
 
