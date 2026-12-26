@@ -16,7 +16,9 @@ Setup:
 
 import json
 import os
+import time
 import hashlib
+import email.utils
 import requests
 import feedparser
 from datetime import datetime, timezone
@@ -28,6 +30,7 @@ WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "PASTE_YOUR_WEBHOOK_URL_HERE
 
 STATE_FILE = "seen.json"        # remembers which articles were already posted
 POLL_INTERVAL = 300            # seconds (used only in continuous mode)
+POST_DELAY = 2.0               # seconds between posts (avoid Discord rate limit)
 
 # Colors per OtakuDown category (Discord uses decimal, not hex)
 CATEGORY_COLORS = {
@@ -69,12 +72,32 @@ def category_of(entry):
     return tags[0].get("term", "") if tags else ""
 
 
+def iso_timestamp(entry):
+    """Return an ISO-8601 UTC timestamp Discord accepts, or None."""
+    parsed = entry.get("published_parsed") or entry.get("updated_parsed")
+    if parsed:
+        try:
+            dt = datetime(*parsed[:6], tzinfo=timezone.utc)
+            return dt.isoformat()
+        except Exception:
+            pass
+    raw = entry.get("published") or entry.get("updated")
+    if raw:
+        try:
+            dt = email.utils.parsedate_to_datetime(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.isoformat()
+        except Exception:
+            pass
+    return None
+
+
 def build_embed(entry):
     cat = category_of(entry)
     summary = entry.get("summary", "") or ""
     if len(summary) > 400:
         summary = summary[:400].rstrip() + "\u2026"
-    published = entry.get("published")
     embed = {
         "title": entry.get("title", "Untitled"),
         "url": entry.get("link", ""),
@@ -82,8 +105,9 @@ def build_embed(entry):
         "color": CATEGORY_COLORS.get(cat, 0x95A5A6),
         "footer": {"text": f"OtakuDown \u00b7 {cat}".strip(" \u00b7")},
     }
-    if published:
-        embed["timestamp"] = published
+    ts = iso_timestamp(entry)
+    if ts:
+        embed["timestamp"] = ts
     return embed
 
 
@@ -110,6 +134,7 @@ def post_once():
             print("Posted:", entry.get("title"))
         except Exception as e:
             print("Failed:", entry.get("title"), "->", e)
+        time.sleep(POST_DELAY)   # stay under Discord's webhook rate limit
     save_seen(seen)
 
 
